@@ -1,0 +1,235 @@
+<aside aria-label="Rotas">
+  <div class="chips" role="group" aria-label="Filtrar por cobertura">
+    <button class="chip" [attr.aria-pressed]="filter() === 'all'" (click)="filter.set('all')">Todas <span>{{ counts().all }}</span></button>
+    <button class="chip" [attr.aria-pressed]="filter() === 'resolved'" (click)="filter.set('resolved')">Resolvidas <span>{{ counts().resolved }}</span></button>
+    <button class="chip" [attr.aria-pressed]="filter() === 'gaps'" (click)="filter.set('gaps')">Lacunas <span>{{ counts().gaps }}</span></button>
+  </div>
+  <nav class="routes" (keydown)="routeKey($event)">
+    @for (g of groups(); track g.repo) {
+      <div class="group">{{ g.repo }}<small>{{ g.routes.length }} · {{ g.dbs }}</small></div>
+      @if (g.base) { <div class="gbase" [title]="g.base"><bdi>{{ g.base }}</bdi></div> }
+      @for (v of g.routes; track v.id) {
+        <button class="route" [attr.aria-current]="v.id === routeId()" [title]="v.label" (click)="open(v)">
+          <span class="method" [class]="'method ' + v.r.method">{{ v.r.method }}</span><span class="p"><bdi>{{ relPath(v.r.path, g.base) }}</bdi></span>
+          <span class="dot" [class]="'dot ' + v.r.coverage" [attr.aria-label]="COVERAGE[v.r.coverage]"></span></button>
+      }
+    } @empty {
+      @if (state() === 'ready') {
+        <p class="empty-list">@if (shell.query()) { Nenhuma rota usa “{{ shell.query() }}”. Tente o nome de uma tabela, como <code>orders.status</code>. } @else { Nenhuma rota neste filtro. }</p>
+      }
+    }
+  </nav>
+</aside>
+
+<main>
+  <div class="resizer l" role="separator" aria-orientation="vertical" aria-label="Largura da lista de rotas" tabindex="0"
+    [attr.aria-valuenow]="widths().left" title="Arraste para ajustar a largura. Duplo clique volta ao padrão."
+    (pointerdown)="sideDown($event, 'left')" (pointermove)="sideMove($event)" (pointerup)="sideUp()" (pointercancel)="sideUp()"
+    (dblclick)="sideReset('left')" (keydown)="sideKey($event, 'left')"></div>
+  <div class="resizer r" role="separator" aria-orientation="vertical" aria-label="Largura do painel de detalhes" tabindex="0"
+    [attr.aria-valuenow]="widths().right" title="Arraste para ajustar a largura. Duplo clique volta ao padrão."
+    (pointerdown)="sideDown($event, 'right')" (pointermove)="sideMove($event)" (pointerup)="sideUp()" (pointercancel)="sideUp()"
+    (dblclick)="sideReset('right')" (keydown)="sideKey($event, 'right')"></div>
+  @switch (state()) {
+    @case ('loading') { <div class="empty"><p>Carregando o resultado…</p></div> }
+    @case ('missing') { <div class="empty"><h2>Análise não encontrada</h2><p class="cta"><a class="btn" href="#/">Voltar às análises</a></p></div> }
+    @case ('error') { <div class="empty" role="alert"><h2>Não foi possível abrir o resultado</h2><p>{{ problem() }}</p></div> }
+    @case ('empty') {
+      <div class="empty"><h2>{{ graph() ? 'A análise não encontrou rotas' : 'Esta análise ainda não tem resultado' }}</h2>
+        <p>{{ graph() ? emptyText() : 'Rode a análise para ver as rotas, as consultas e as colunas no canvas.' }}</p>
+        @if (analysis(); as a) { <p class="cta"><a class="btn primary" [href]="'#/a/' + a.id + '/execucao?nova'">Analisar agora</a> <a class="btn ghost" [href]="'#/a/' + a.id + '/editar'">Editar entradas</a></p> }</div>
+    }
+  }
+  @if (route(); as v) {
+    <div class="bar">
+      <div class="title"><h1 [title]="v.label"><span class="m">{{ v.r.method }}</span><span class="p"><bdi>{{ v.r.path }}</bdi></span></h1><span class="badge" [class]="'badge ' + v.r.coverage">{{ COVERAGE[v.r.coverage] }}</span><span class="repo">{{ v.repo }} · {{ v.dbs.join(', ') || 'sem banco' }}</span></div>
+      <span class="spacer"></span>
+      @if (analysis(); as a) { <a class="btn sm" [href]="'#/a/' + a.id + '/execucao'">Usar no MCP</a> }
+      <div class="seg" role="group" aria-label="Colunas exibidas">
+        <button [attr.aria-pressed]="cols() === 'used'" (click)="setCols('used')">Colunas usadas</button><button [attr.aria-pressed]="cols() === 'all'" (click)="setCols('all')">Todas</button></div>
+      <div class="seg" role="group" aria-label="Zoom">
+        <button aria-label="Reduzir zoom" (click)="zoomAt(1 / 1.2)">−</button><output>{{ zoomText() }}</output><button aria-label="Aumentar zoom" (click)="zoomAt(1.2)">+</button><button (click)="fit()">Enquadrar</button></div>
+      @if (offsets().size) { <div class="seg"><button (click)="arrange()" title="Volta os cards ao layout automático">Reorganizar</button></div> }
+    </div>
+  }
+  <svg #cv id="cv" [class.dragging]="dragging() || movingCard()" role="img" aria-label="Fluxo da rota até as colunas"
+    (wheel)="wheel($event)" (pointerdown)="down($event)" (pointermove)="move($event)" (pointerup)="up()" (pointercancel)="up()">
+    @if (L(); as L) { @if (route(); as v) {
+    <g [attr.transform]="transform()">
+      <text class="lane-label" [attr.x]="X.route" y="-26">ROTA</text><text class="lane-label" [attr.x]="X.fn" y="-26">FUNÇÕES</text>
+      <text class="lane-label" [attr.x]="X.q" y="-26">CONSULTAS</text><text class="lane-label" [attr.x]="X.t" y="-26">TABELAS · PINOS = COLUNAS</text>
+      @for (e of edges(); track $index) { <path class="edge" [attr.d]="e.d" [attr.stroke-dasharray]="e.dashed ? '5 4' : null"/> }
+      @for (w of wires(); track w.id) { <path [class]="w.cls" [attr.d]="w.d"><title>{{ w.col ? w.col + ' · ' + roleLabel(w.role) : 'Tabela usada, colunas indeterminadas' }}</title></path> }
+
+      <g class="node click" [class.sel]="isSel('route')" data-sel="route" data-drag="route" (click)="select({ kind: 'route' })">
+        <rect class="body" [attr.x]="L.route.x" [attr.y]="L.route.y" [attr.width]="L.route.w" [attr.height]="L.route.h" rx="10"/>
+        <text class="k" [attr.x]="L.route.x + 14" [attr.y]="L.route.y + 22">{{ basename(v.r.source.file).toUpperCase() }}</text>
+        <text class="n" [attr.x]="L.route.x + 14" [attr.y]="L.route.y + 44"><tspan [class]="v.r.method">{{ v.r.method }}</tspan> {{ truncStart(v.r.path, 20 - v.r.method.length) }}</text>
+        <text class="s" [attr.x]="L.route.x + 14" [attr.y]="L.route.y + 61">{{ v.repo }}</text>
+        <title>{{ v.label }} · {{ where(v.r.source) }}</title></g>
+
+      @for (f of L.fns; track f.i) {
+        <g class="node" [attr.data-drag]="'f' + f.i"><rect class="body" [attr.x]="f.x" [attr.y]="f.y" [attr.width]="f.w" [attr.height]="f.h" rx="10"/>
+          <text class="k" [attr.x]="f.x + 14" [attr.y]="f.y + 21">{{ trunc(fnKind(f), 34) }}</text>
+          <text class="n" [attr.x]="f.x + 14" [attr.y]="f.y + 43">{{ trunc(f.symbol, 24) }}</text><title>{{ f.symbol }} · {{ where(f.src) }}</title></g>
+      }
+
+      @for (q of L.qs; track q.i) {
+        <g class="node q click" [class.sel]="isSel('query', q.i)" data-sel="query" [attr.data-drag]="'q' + q.i" (click)="select({ kind: 'query', qi: q.i })">
+          <rect class="body" [attr.x]="q.x" [attr.y]="q.y" [attr.width]="q.w" [attr.height]="q.h" rx="10"/>
+          <text class="k" [attr.x]="q.x + 14" [attr.y]="q.y + 21">{{ queryLabel(q) }}</text>
+          <text class="n" [attr.x]="q.x + 14" [attr.y]="q.y + 44">{{ queryName(q) }}</text>
+          <text class="s hl" [attr.x]="q.x + 14" [attr.y]="q.y + 66">{{ queryHint(q) }}</text><title>{{ queryTip(q) }}</title></g>
+      }
+      @for (e of L.extra; track $index; let xi = $index) {
+        @if (e.kind === 'stop') {
+          <g class="node stop click" data-sel="route" [attr.data-drag]="'x' + xi" (click)="select({ kind: 'route' })"><rect class="body" [attr.x]="e.x" [attr.y]="e.y" [attr.width]="e.w" [attr.height]="e.h" rx="10"/>
+            <text class="k" [attr.x]="e.x + 14" [attr.y]="e.y + 22">CAMINHO INTERROMPIDO</text>
+            <text class="n" [attr.x]="e.x + 14" [attr.y]="e.y + 45">{{ trunc(stopReason(v), 26) }}</text>
+            <text class="s" [attr.x]="e.x + 14" [attr.y]="e.y + 66">{{ v.diags[0] ? trunc(basename(v.diags[0].source.file) + ':' + v.diags[0].source.line, 30) : 'sem acesso ao banco' }}</text></g>
+        } @else {
+          <g class="node none" [attr.data-drag]="'x' + xi"><rect class="body" [attr.x]="e.x" [attr.y]="e.y" [attr.width]="e.w" [attr.height]="e.h" rx="10"/>
+            <text class="k" [attr.x]="e.x + 14" [attr.y]="e.y + 22">CAMINHO COMPLETO</text>
+            <text class="n" [attr.x]="e.x + 14" [attr.y]="e.y + 45">Nenhum acesso ao banco</text>
+            <text class="s" [attr.x]="e.x + 14" [attr.y]="e.y + 66">rota analisada até o fim</text></g>
+        }
+      }
+
+      @for (c of L.conns; track c.key) {
+        <g class="conn" [class.sel]="isSel('table', c.key)">
+          <rect class="frame" [attr.x]="c.x" [attr.y]="c.y" [attr.width]="c.w" [attr.height]="c.h" rx="12"/>
+          <path class="head" [attr.d]="'M' + c.x + ' ' + (c.y + 12) + ' a12 12 0 0 1 12 -12 h' + (c.w - 24) + ' a12 12 0 0 1 12 12 v' + (HEAD - 13) + ' h-' + c.w + ' Z'"/>
+          <g class="headhit" data-sel="table" [attr.data-drag]="'t:' + c.key" (click)="select({ kind: 'table', key: c.key })">
+            <rect [attr.x]="c.x" [attr.y]="c.y" [attr.width]="c.w" [attr.height]="HEAD" fill="transparent"/>
+            <text class="hn" [attr.x]="c.x + 14" [attr.y]="c.y + 27">{{ trunc(shortTable(c.t), 26) }}</text>
+            <text class="hs" [attr.x]="c.x + c.w - 14" [attr.y]="c.y + 27" text-anchor="end">{{ c.info.def ? usedCount(c) + '/' + c.total : 'fora do DDL' }}</text>
+            <title>{{ c.t }} · {{ dbLabel(c.db) || 'sem banco' }}</title></g>
+          @for (p of c.pins; track p.col.name; let i = $index) {
+            @let roles = pinRoles(p.uses);
+            <g class="pin" [class.unused]="!p.uses.length" [class.missing]="p.missing" [class.sel]="isSel('pin', c.key, p.col.name)" data-sel="pin"
+               (click)="select({ kind: 'pin', key: c.key, col: p.col.name })">
+              <rect class="row" [attr.x]="c.x + 1" [attr.y]="p.y - PIN / 2" [attr.width]="c.w - 2" [attr.height]="PIN"/>
+              @if (i) { <line class="div" [attr.x1]="c.x + 10" [attr.x2]="c.x + c.w - 10" [attr.y1]="p.y - PIN / 2" [attr.y2]="p.y - PIN / 2"/> }
+              <circle [class]="'hole' + (roles.length ? ' used role-' + roles[0] : '')" [attr.cx]="c.x" [attr.cy]="p.y" [attr.r]="roles.length ? 6.5 : 5.5"/>
+              <text class="cn" [attr.x]="c.x + 16" [attr.y]="p.y + 4">{{ trunc(p.col.name, pinRoom(roles.length, p.col.type)) }}</text>
+              @for (ro of roles; track ro; let k = $index) {
+                <text [class]="'tag role-' + ro" [attr.x]="c.x + c.w - 12" [attr.dx]="-(roles.length - 1 - k) * 54" [attr.y]="p.y + 4" text-anchor="end">{{ roleAbbr[ro] || ro }}</text>
+              }
+              @if (!roles.length && p.col.type) { <text class="ct" [attr.x]="c.x + c.w - 12" [attr.y]="p.y + 4" text-anchor="end">{{ trunc(p.col.type, 16) }}</text> }
+              <title>{{ c.t }}.{{ p.col.name }}{{ p.missing ? ' · ausente do DDL' : '' }}</title></g>
+          }
+          @if (c.hidden) {
+            <text class="more" data-expand="1" [attr.x]="c.x + 16" [attr.y]="c.y + c.h - 11" (click)="expand(c.key)">+ {{ c.hidden }} colunas sem uso nesta rota</text>
+          }
+        </g>
+      }
+    </g>
+    } }
+  </svg>
+  @if (route()) {
+    <div class="legend" role="group" aria-label="Papéis das colunas">
+      @for (r of ROLES; track r.key) { <button [class]="'role-' + r.key" [attr.aria-pressed]="roles().has(r.key)" (click)="toggleRole(r.key)"><i></i>{{ r.label }}</button> }
+    </div>
+  }
+</main>
+
+<section class="panel" aria-live="polite">
+  @if (route(); as v) {
+    @let s = sel();
+    @if (s.kind === 'route') {
+      <div class="ph"><h2>{{ v.label }}</h2>@if (v.r.summary) { <p>{{ v.r.summary }}</p> }</div>
+      <div class="pb">
+        <h3>Registro</h3>
+        <dl class="kv"><dt>Arquivo</dt><dd>{{ where(v.r.source) }}</dd><dt>Repositório</dt><dd>{{ v.repo }}</dd>
+          <dt>{{ v.dbs.length > 1 ? 'Bancos' : 'Banco' }}</dt><dd>{{ v.dbs.length ? v.dbs.join(', ') : 'nenhum banco ligado' }}</dd>
+          @if (v.r.origin) { <dt>Origem</dt><dd>{{ v.r.origin === 'agent' ? 'registrada pelo agente' : v.r.origin }}</dd> }</dl>
+        @if (v.diags.length) {
+          <h3>Lacunas</h3>
+          @for (d of v.diags; track $index) { <p class="note" [class.fail]="v.r.coverage === 'unresolved'"><b>{{ reason(d.message) }}</b><br>{{ d.message }}<br><code>{{ where(d.source) }}</code></p> }
+        }
+        <h3>Caminho no código</h3>
+        @for (f of v.fns; track $index) { <div class="step"><i></i><div><b>{{ f.symbol }}</b><small>{{ f.kind }} · {{ where(f.src) }}</small></div></div> }
+        @empty { <p class="tip">O analisador não registrou as funções deste caminho. As consultas aparecem ligadas direto à rota.</p> }
+        <h3>Consultas</h3>
+        @if (v.queries.length) {
+          <div class="list">@for (q of v.queries; track q.i) { <button class="li" (click)="select({ kind: 'query', qi: q.i })"><span class="l">{{ q.stmt }} {{ queryTables(q) }}</span><small>{{ basename(q.src.file) }}:{{ q.src.line }}</small></button> }</div>
+          <p class="tip gap">Clique num pino do conector para ver quem mais lê ou grava aquela coluna.</p>
+        } @else { <p class="tip">{{ v.r.coverage === 'resolved' ? 'Nenhum acesso ao banco neste caminho.' : 'O caminho parou antes de chegar ao banco.' }}</p> }
+      </div>
+    } @else {
+      <div class="ph"><div class="crumb"><button (click)="select({ kind: 'route' })">{{ v.label }}</button><span>›</span><span>{{ selKindLabel() }}</span></div>
+        @switch (s.kind) {
+          @case ('query') { @if (v.queries[$any(s).qi]; as q) { <h2>{{ q.stmt }} · {{ basename(q.src.file) }}:{{ q.src.line }}</h2>@if (v.fns[q.fn]; as f) { <p>{{ f.symbol }}</p> } } }
+          @case ('pin') { @if (pinPanel(); as pp) { <h2>{{ pp.info.t }}.<b class="hl-col">{{ $any(s).col }}</b></h2><p class="mono">{{ pp.col ? pp.facts : 'Coluna ausente do DDL deste banco.' }}</p> } }
+          @case ('table') { @if (tablePanel(); as tp) { <h2>{{ tp.info.t }}</h2><p>{{ tp.info.def ? plural(tp.info.def.columns.length, 'coluna', 'colunas') + ' · ' + where(tp.info.def.source) : 'Tabela ausente do DDL dos bancos ligados.' }}</p> } }
+        }
+      </div>
+      <div class="pb">
+        @switch (s.kind) {
+          @case ('query') { @if (v.queries[$any(s).qi]; as q) {
+            @for (e of q.evidence; track $index) {
+              @let label = e.kind === 'gorm' ? 'Cadeia GORM' : 'SQL';
+              <div class="query-text">
+                <div class="query-text-heading">
+                  <h3>{{ label }}</h3>
+                  <button class="btn sm" type="button" (click)="copyQuery(e.text)">Copiar consulta</button>
+                </div>
+                @if (!e.static) { <p class="tip">Trecho aproximado a partir do código.</p> }
+                <pre class="sql" tabindex="0" [attr.aria-label]="label"><code>{{ e.text }}</code></pre>
+              </div>
+            }
+            @if (q.diags.length) {
+              <h3>Lacunas</h3>
+              @for (d of q.diags; track $index) { <p class="note"><b>{{ reason(d.message) }}</b><br>{{ d.message }}</p> }
+            }
+            @for (u of q.uses; track u.key) {
+              <h3>{{ u.t }}@if (v.dbs.length > 1) { · {{ dbLabel(u.db) }} }</h3>
+              <div class="list">@for (c of u.cols; track $index) {
+                <button class="li" (click)="select({ kind: 'pin', key: u.key, col: c[0] })"><span class="l">{{ c[0] }}</span><span class="role" [class]="'role role-' + c[1]">{{ roleLabel(c[1]) }}</span></button>
+              }</div>
+            }
+            <h3>Origem</h3><dl class="kv"><dt>Arquivo</dt><dd>{{ where(q.src) }}</dd></dl>
+            @if (!q.evidence.length) { <p class="tip gap">Texto indisponível neste resultado. Abra o arquivo na linha indicada para ler a consulta.</p> }
+          } }
+          @case ('pin') { @if (pinPanel(); as pp) {
+            <h3>Nesta rota</h3>
+            @for (h of pp.here; track h.q.i) {
+              <button class="li" (click)="select({ kind: 'query', qi: h.q.i })"><span class="l">{{ h.q.stmt }} · {{ basename(h.q.src.file) }}:{{ h.q.src.line }}</span>
+                <span class="roles">@for (r of h.roles; track r) { <span class="role" [class]="'role role-' + r">{{ roleLabel(r) }}</span> }</span></button>
+            } @empty { <p class="tip">Esta rota não usa a coluna.</p> }
+            <h3>Outras rotas nesta coluna · {{ pp.others.length }}</h3>
+            @if (pp.others.length) {
+              <div class="list">@for (o of pp.others; track o.v.id) {
+                <button class="li" (click)="go(o.v)"><span class="l">{{ o.v.label }}</span><span class="roles">@for (r of o.roles; track r) { <span class="role" [class]="'role role-' + r">{{ roleLabel(r) }}</span> }</span></button>
+              }</div>
+            } @else { <p class="tip">Nenhuma outra rota usa esta coluna no recorte analisado.</p> }
+            @if (pp.col) { <h3>DDL</h3><dl class="kv"><dt>Arquivo</dt><dd>{{ where(pp.col.source) }}</dd>@if (pp.col.default) { <dt>Padrão</dt><dd>{{ pp.col.default }}</dd> }</dl> }
+          } }
+          @case ('table') { @if (tablePanel(); as tp) {
+            <h3>Colunas</h3>
+            <div class="list">@for (c of tp.cols; track c.name) {
+              <button class="li" (click)="select({ kind: 'pin', key: tp.info.key, col: c.name })"><span class="l">{{ c.name }} <small>{{ c.type }}</small></span>
+                <span class="roles">@for (r of c.roles; track r) { <span class="role" [class]="'role role-' + r">{{ roleLabel(r) }}</span> }</span></button>
+            }</div>
+            <h3>Rotas que usam a tabela · {{ tp.routes.length }}</h3>
+            <div class="list">@for (x of tp.routes; track x.id) {
+              <button class="li" (click)="go(x)"><span class="l">{{ x.label }}</span><span class="dot" [class]="'dot ' + x.r.coverage" [attr.aria-label]="COVERAGE[x.r.coverage]"></span></button>
+            }</div>
+          } }
+        }
+      </div>
+    }
+  }
+</section>
+
+<dialog #drawer class="drawer" aria-labelledby="warnTitle" (click)="closeDrawer($event)">
+  <div class="dh"><h2 id="warnTitle">Avisos da análise</h2>
+    <button class="x" type="button" aria-label="Fechar avisos" (click)="drawer.close()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  <div class="db">
+    <p class="tip">Trechos do código ou do DDL que a análise não conseguiu seguir. Cada motivo lista onde ocorreu, com a mensagem original do analisador.</p>
+    @for (w of warnGroups(); track w.origin + w.reason) {
+      <details><summary><span>{{ w.reason }}</span><small>{{ w.origin }} · {{ w.items.length }}</small></summary>
+        <ul>@for (i of w.items; track $index) { <li>{{ i.at }}<br><span>{{ i.msg }}</span></li> }</ul></details>
+    } @empty { <p class="tip">Nenhum aviso nesta análise.</p> }
+  </div>
+</dialog>

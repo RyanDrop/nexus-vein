@@ -1,0 +1,152 @@
+@let a = au();
+@if (state() === 'loading') {
+  <div class="wrap"><div class="listbox empty"><p>Carregando análise…</p></div></div>
+} @else if (state() === 'missing') {
+  <div class="wrap"><div class="listbox empty"><h2>Análise não encontrada</h2><p>Ela pode ter sido apagada da pasta de análises.</p><p class="cta"><a class="btn" href="#/">Voltar às análises</a></p></div></div>
+} @else {
+<div class="wrap">
+  <div class="ph1"><div><h1>{{ isNew ? 'Nova análise' : 'Editar análise' }}</h1>
+    <p>Adicione quantos bancos e repositórios precisar. Um banco pode ter vários arquivos DDL, e um repositório pode acessar mais de um banco.</p></div></div>
+  @if (attempted && a.errs) {
+    <div class="banner" role="alert"><span><b>{{ pendencies(a.errs) }} a análise.</b> Os campos estão marcados abaixo.</span>
+      <button type="button" class="btn sm" (click)="focusFirstError()">Ir para a primeira</button></div>
+  }
+  <div class="edit"><div>
+    <section class="sec" aria-labelledby="s-id"><div class="sec-h"><h2 id="s-id">Identificação</h2></div>
+      <div class="ident">
+        <label class="field"><span>Nome</span>
+          <input class="inp" data-f="name" data-fk="name" [attr.aria-invalid]="!!err('name')" [attr.aria-describedby]="fid('name')" [value]="d.name" (input)="setName($any($event.target).value)" placeholder="ex.: Loja e financeiro" autocomplete="off" maxlength="120">
+          <span class="ferr" [id]="fid('name')">{{ err('name') }}</span></label>
+        <label class="field"><span>Descrição <span class="hint">opcional</span></span>
+          <input class="inp" [value]="d.desc" (input)="setDesc($any($event.target).value)" placeholder="Para que serve este recorte" autocomplete="off" maxlength="400"></label>
+      </div></section>
+
+    <section class="sec" aria-labelledby="s-db"><div class="sec-h"><h2 id="s-db">Bancos de dados</h2><small>{{ plural(d.dbs.length, 'banco', 'bancos') }}</small></div>
+      <p class="lead">Cada banco reúne os DDLs de um schema PostgreSQL. As consultas dos repositórios são validadas contra os bancos ligados a eles.</p>
+      @for (b of d.dbs; track b.key; let i = $index) {
+        <div class="card" [class.err]="cardErrs(b.key)" [attr.data-card]="b.key" [attr.data-open]="open.has(b.key)">
+          <button type="button" class="card-h" [attr.aria-expanded]="open.has(b.key)" [attr.aria-controls]="'cb-' + b.key" (click)="toggle(b.key)">
+            <span class="plug" [class.on]="b.parsed" aria-hidden="true"></span>
+            <span class="m"><span class="t" [class.unnamed]="!b.id.trim()">{{ dbName(b, i) }}</span>
+              <span class="s"><span>{{ plural(files(b), 'arquivo DDL', 'arquivos DDL') }}</span>
+                @if (b.parsed) { <span>{{ plural(b.parsed.tables, 'tabela', 'tabelas') }}</span> }
+                @if (cardErrs(b.key)) { <span class="bad">{{ plural(cardErrs(b.key), 'pendência', 'pendências') }}</span> }</span></span>
+            <span class="chev" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
+          </button>
+          <div class="card-b" [id]="'cb-' + b.key" [hidden]="!open.has(b.key)">
+            <div class="row2">
+              <label class="field"><span>Identificador</span>
+                <input class="inp mono" data-f="id" [attr.data-fk]="b.key + ':id'" [attr.aria-invalid]="!!err(b.key + ':id')" [attr.aria-describedby]="fid(b.key + ':id') + ' h-' + b.key"
+                  [value]="b.id" (input)="setId(b, $any($event.target))" placeholder="ex.: loja" autocomplete="off" spellcheck="false" maxlength="48">
+                <span class="hint" [id]="'h-' + b.key">Minúsculas, números, - e _</span><span class="ferr" [id]="fid(b.key + ':id')">{{ err(b.key + ':id') }}</span></label>
+              <div class="field"><span>Motor</span><div class="engine">PostgreSQL <small>único motor nesta versão</small></div></div>
+            </div>
+            <div class="files"><div class="field"><span>Arquivos DDL</span><span class="hint">.sql ou .txt, lidos na ordem da lista</span></div>
+              @for (f of b.files; track $index; let fi = $index) {
+                <div class="frow idx"><span class="ord" aria-hidden="true">{{ fi + 1 }}</span>
+                  <input class="inp mono" [attr.data-fk]="fi === 0 ? b.key + ':files' : null" [attr.aria-invalid]="fi === 0 ? !!err(b.key + ':files') : null"
+                    [attr.aria-describedby]="fi === 0 ? fid(b.key + ':files') : null" [value]="f" (input)="setFile(b, fi, $any($event.target).value)"
+                    placeholder="C:\caminho\schema.sql" [attr.aria-label]="'Arquivo DDL ' + (fi + 1)" spellcheck="false">
+                  <button type="button" class="btn sm ghost danger" [disabled]="b.files.length === 1" (click)="delFile(b, fi)" [attr.aria-label]="'Remover arquivo ' + (fi + 1)">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
+                </div>
+              }
+              <span class="ferr" [id]="fid(b.key + ':files')">{{ err(b.key + ':files') }}</span>
+              <div class="fadd"><button type="button" class="btn sm" [attr.aria-busy]="b.busy" [disabled]="b.busy" (click)="pickDdl(b)">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>Escolher arquivos…</button>
+                <button type="button" class="link" (click)="addFile(b)">Digitar outro caminho</button></div>
+            </div>
+            <div class="cfoot" [class.ok]="b.parsed">
+              @if (b.busy) { <span class="st">Lendo DDL…</span> }
+              @else if (b.problem) { <span class="st bad">{{ b.problem }}</span> }
+              @else if (b.parsed) { <span class="st">● {{ ddlStatus(b.parsed) }}</span> }
+              @else { <span class="st">○ DDL ainda não lido</span> }
+              <span class="grow"></span>
+              <button type="button" class="btn sm" [disabled]="b.busy" (click)="parse(b)">Ler DDL</button>
+              <button type="button" class="btn sm ghost danger" (click)="remove('db', b, i)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>Remover banco</button>
+            </div>
+          </div>
+        </div>
+      }
+      <button type="button" class="btn add" (click)="addDb()"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Adicionar banco</button>
+    </section>
+
+    <section class="sec" aria-labelledby="s-rp"><div class="sec-h"><h2 id="s-rp">Repositórios</h2><small>{{ plural(d.repos.length, 'repositório', 'repositórios') }}</small></div>
+      <p class="lead">Checkouts Git locais. Marque os bancos que cada um acessa, aqui no cartão ou no quadro de ligações.</p>
+      @for (r of d.repos; track r.key; let i = $index) {
+        <div class="card" [class.err]="cardErrs(r.key)" [attr.data-card]="r.key" [attr.data-open]="open.has(r.key)">
+          <button type="button" class="card-h" [attr.aria-expanded]="open.has(r.key)" [attr.aria-controls]="'cb-' + r.key" (click)="toggle(r.key)">
+            <span class="pinmark" [class.on]="r.dbs.length" aria-hidden="true"></span>
+            <span class="m"><span class="t" [class.unnamed]="!r.id.trim()">{{ repoName(r, i) }}</span>
+              <span class="s"><span>{{ dbNames(r).length ? 'acessa ' + dbNames(r).join(', ') : 'nenhum banco ligado' }}</span>
+                @if (r.git) { <span>{{ r.git.branch || 'HEAD' }} · {{ r.git.commit.slice(0, 7) }}</span> }
+                @if (cardErrs(r.key)) { <span class="bad">{{ plural(cardErrs(r.key), 'pendência', 'pendências') }}</span> }</span></span>
+            <span class="chev" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
+          </button>
+          <div class="card-b" [id]="'cb-' + r.key" [hidden]="!open.has(r.key)">
+            <div class="row2">
+              <label class="field"><span>Identificador</span>
+                <input class="inp mono" data-f="id" [attr.data-fk]="r.key + ':id'" [attr.aria-invalid]="!!err(r.key + ':id')" [attr.aria-describedby]="fid(r.key + ':id') + ' h-' + r.key"
+                  [value]="r.id" (input)="setId(r, $any($event.target))" placeholder="ex.: orders-api" autocomplete="off" spellcheck="false" maxlength="48">
+                <span class="hint" [id]="'h-' + r.key">Minúsculas, números, - e _</span><span class="ferr" [id]="fid(r.key + ':id')">{{ err(r.key + ':id') }}</span></label>
+              <div class="field"><span><label [for]="'p-' + r.key">Checkout Git</label></span>
+                <div class="frow"><input class="inp mono" [id]="'p-' + r.key" [attr.data-fk]="r.key + ':path'" [attr.aria-invalid]="!!err(r.key + ':path')"
+                    [attr.aria-describedby]="fid(r.key + ':path') + ' hp-' + r.key" [value]="r.path" (input)="setPath(r, $any($event.target).value)" placeholder="C:\projetos\minha-api" spellcheck="false">
+                  <button type="button" class="btn sm" [attr.aria-busy]="r.busy" [disabled]="r.busy" (click)="pickRepo(r)">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>Procurar</button></div>
+                <span class="hint" [id]="'hp-' + r.key">Pasta local do repositório clonado</span><span class="ferr" [id]="fid(r.key + ':path')">{{ err(r.key + ':path') }}</span></div>
+            </div>
+            <div class="bindings field"><span [id]="'bl-' + r.key">Bancos que este repositório acessa</span>
+              <div class="tg" role="group" [attr.aria-labelledby]="'bl-' + r.key">
+                @for (b of d.dbs; track b.key; let bi = $index) {
+                  <button type="button" [attr.data-fk]="bi === 0 ? r.key + ':bind' : null" [attr.aria-pressed]="r.dbs.includes(b.key)" (click)="bind(r, b.key)">{{ b.id || 'Banco ' + (bi + 1) }}</button>
+                } @empty { <span class="hint">Adicione um banco para ligar.</span> }
+              </div>
+              <span class="hint">Sem banco ligado, as rotas aparecem sem validação de schema.</span></div>
+            <div class="cfoot" [class.ok]="r.git">
+              @if (r.busy) { <span class="st">Verificando checkout…</span> }
+              @else if (r.problem) { <span class="st bad">{{ r.problem }}</span> }
+              @else if (r.git) { <span class="st">● {{ gitStatus(r.git) }}</span> }
+              @else { <span class="st">○ Checkout ainda não verificado</span> }
+              <span class="grow"></span>
+              <button type="button" class="btn sm" [disabled]="r.busy" (click)="check(r)">Verificar checkout</button>
+              <button type="button" class="btn sm ghost danger" (click)="remove('repo', r, i)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>Remover repositório</button>
+            </div>
+          </div>
+        </div>
+      }
+      <button type="button" class="btn add" (click)="addRepo()"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Adicionar repositório</button>
+    </section>
+  </div>
+
+  <aside class="side" aria-label="Resumo da configuração">
+    <section class="pane board" aria-labelledby="p-lig"><div class="pane-h"><h2 class="cap" id="p-lig">Ligações</h2><small>{{ plural(links(), 'ligação', 'ligações') }}</small></div>
+      <nv-wiring [dbs]="wireDbs()" [repos]="wireRepos()" mode="edit" [armed]="armed" (act)="board($event)"/>
+      @let h = boardHelp();
+      <p class="help" aria-live="polite">@if (h.text) { {{ h.text }} } @else { {{ h.pre }}<b>{{ h.b }}</b>{{ h.post }} }</p></section>
+    <section class="pane" aria-labelledby="p-ver"><div class="pane-h"><h2 class="cap" id="p-ver">Verificação</h2><small>{{ checkCount(a) }}</small></div>
+      <div class="checks" aria-live="polite">
+        @for (c of a.list; track $index) {
+          @if (c.fk) {
+            <button type="button" class="ck" [class.c-fail]="c.lvl === 'err' && attempted" [class.c-muted]="c.lvl === 'err' && !attempted" [class.c-partial]="c.lvl === 'warn'" (click)="focusField(c.fk)"><i></i><span>{{ c.msg }}</span></button>
+          } @else {
+            <div class="ck" [class.c-fail]="c.lvl === 'err' && attempted" [class.c-muted]="c.lvl === 'err' && !attempted"><i></i><span>{{ c.msg }}</span></div>
+          }
+        } @empty { <div class="ck done c-ok"><i></i><span>Tudo pronto para analisar.</span></div> }
+      </div></section>
+  </aside></div>
+</div>
+<div class="foot"><div class="in">
+  @if (confirm) {
+    <span class="msg bad">Descartar as alterações desta análise?</span>
+    <button type="button" class="btn ghost" data-act="keep" (click)="keep()">Continuar editando</button>
+    <button type="button" class="btn danger" (click)="discard()">Descartar</button>
+  } @else {
+    @if (attempted && a.errs) { <span class="msg bad">{{ pendencies(a.errs) }} a análise</span> }
+    @else { <span class="msg">{{ plural(d.repos.length, 'repositório', 'repositórios') }} · {{ plural(d.dbs.length, 'banco', 'bancos') }} · {{ plural(totalFiles(), 'arquivo DDL', 'arquivos DDL') }}</span> }
+    <button type="button" class="btn ghost" data-act="cancel" (click)="cancel()">{{ dirty() ? 'Cancelar' : 'Voltar' }}</button>
+    <button type="button" class="btn" [disabled]="saving()" (click)="save(false)">Salvar<kbd>Ctrl S</kbd></button>
+    <button type="button" class="btn primary" [disabled]="saving()" (click)="save(true)"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5v14l11-7z"/></svg>Salvar e analisar<kbd>Ctrl ↵</kbd></button>
+  }
+</div></div>
+}

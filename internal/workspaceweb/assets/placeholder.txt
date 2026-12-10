@@ -1,0 +1,1 @@
+Build the Angular UI into assets/site before building a UI-enabled executable.

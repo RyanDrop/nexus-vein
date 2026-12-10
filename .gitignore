@@ -1,0 +1,10 @@
+/ui/node_modules/
+/ui/.angular/
+/internal/workspaceweb/assets/site/
+/release/
+
+/.nexusvein/
+/nexusvein.json
+/nexusvein-piloto.json
+/nexusvein.exe
+/nexusvein
